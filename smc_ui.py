@@ -764,6 +764,20 @@ html[data-style=md3] a.nav,html[data-style=md3] .chip,html[data-style=md3] .tbtn
 .sg-all{color:var(--acc);font-weight:600;border-top:1px solid var(--line);border-radius:0 0 12px 12px;margin-top:4px}
 .dlg{position:fixed;inset:0;z-index:80;background:rgba(2,6,23,.5);display:none;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
 .dlg.open{display:flex}
+.wipe-bar{display:flex;align-items:center;gap:14px 18px;flex-wrap:wrap;border:1.5px solid rgba(220,38,38,.6) !important;background:linear-gradient(135deg,rgba(220,38,38,.12),rgba(220,38,38,.03)),var(--card) !important}
+.wipe-bar .ti,.card.danger .ti,.dlg .ti.red{background:rgba(220,38,38,.13) !important;color:#dc2626 !important}
+.wipe-bar .wb-txt{flex:1;min-width:230px;line-height:1.45}
+.wipe-bar .wb-time{display:flex;flex-direction:column;align-items:center;min-width:92px}
+.wipe-bar .wb-time b{font:700 28px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#dc2626;letter-spacing:1px}
+.wipe-bar .wb-time small{opacity:.7;font-size:11.5px;margin-top:4px}
+.wipe-bar form{margin:0}
+.wipe-bar .wb-meter{flex-basis:100%;height:4px;border-radius:4px;background:rgba(220,38,38,.15);overflow:hidden}
+.wipe-bar .wb-meter i{display:block;height:100%;width:100%;background:#dc2626;transition:width 1s linear}
+.card.danger{border:1.5px solid rgba(220,38,38,.5) !important}
+.card.danger details summary{cursor:pointer;padding:6px 0}
+.card.danger .btn.red[disabled]{opacity:.45;cursor:not-allowed}
+.flash.wipe-note{background:rgba(220,38,38,.1);color:#b91c1c;align-items:flex-start;line-height:1.45}
+html[data-theme=dark] .flash.wipe-note{color:#fca5a5}
 .dlg-body{background:var(--solid);color:var(--t);border-radius:var(--r);padding:24px;width:min(500px,100%);max-height:90vh;overflow:auto;box-shadow:0 30px 60px -20px rgba(0,0,0,.5);animation:tin .2s}
 .dlg kbd{margin-left:3px}
 @media(max-width:860px){.picgrid{grid-template-columns:1fr}.chart{height:160px;gap:2px}.cb span{font-size:9px}}
@@ -1046,6 +1060,7 @@ LAYOUT = r"""{% extends "base.html" %}{% block body %}
  </header>
  <div class="content">
  {% for cat, msg in get_flashed_messages(with_categories=true) %}<div class="flash msg {{ cat }}">{{ ic('alert' if cat == 'error' else 'check') }}<span>{{ msg }}</span></div>{% endfor %}
+ {% include 'wipe_bar.html' %}
  {% block main %}{% endblock %}
  <footer class="app-foot"><span>{{ about.copyright }} · {{ about.product.short }} {{ about.product.version }}</span>
   <nav><a href="{{ url_for('legal', doc='about') }}">About</a><a href="{{ url_for('legal', doc='terms') }}">Terms of Use</a><a href="{{ url_for('legal', doc='privacy') }}">Privacy Policy</a><a href="{{ url_for('legal', doc='eula') }}">License (EULA)</a></nav></footer>
@@ -1256,6 +1271,7 @@ LOGIN = r"""{% extends "base.html" %}{% block title %}Sign in · {{ S.school_nam
    <h1>{{ S.login_title }}</h1>
    {% if S.login_text %}<p class="muted lg-text">{{ S.login_text }}</p>{% endif %}
    {% if error %}<div class="flash error">{{ ic('alert') }}<span>{{ error }}</span></div>{% endif %}
+   {% if wipe %}<div class="flash wipe-note">{{ ic('history') }}<span>All data was wiped at {{ wipe.at_txt }}. The Master can sign in and press <b>Recover Data</b> until {{ wipe.until_txt }} (<b data-wipe-left="{{ wipe.left }}">--:--</b> left).</span></div>{% include 'wipe_js.html' %}{% endif %}
    <form method="post">
     <label class="fld"><span>Username</span><div class="inp">{{ ic('user') }}<input name="username" required {{ '' if last_user else 'autofocus' }} autocapitalize="none" autocorrect="off" autocomplete="username" placeholder="Your username" value="{{ last_user }}"></div></label>
     <label class="fld"><span>Password</span><div class="inp">{{ ic('lock') }}<input name="password" id="pw" type="password" required {{ 'autofocus' if last_user }} autocomplete="current-password" placeholder="Enter password"><button type="button" class="eye" id="eye" aria-label="Show password" title="Show / hide password">{{ ic('eye') }}</button></div></label>
@@ -1672,7 +1688,7 @@ SETTINGS = r"""{% extends "layout.html" %}{% block main %}
 <nav class="secnav">
  <a href="#look">{{ ic('palette', 15) }} Look</a><a href="#style">{{ ic('layout', 15) }} Style</a><a href="#login">{{ ic('image', 15) }} Login page</a><a href="#dash">{{ ic('layout', 15) }} Dashboard</a>
  <a href="#access">{{ ic('radar', 15) }} Logs access</a><a href="#network">{{ ic('wifi', 15) }} Network</a><a href="#alerts">{{ ic('bell', 15) }} Alerts & AI</a>
- <a href="#email">{{ ic('mail', 15) }} Email</a><a href="#backups">{{ ic('database', 15) }} Backups</a><a href="#history">{{ ic('history', 15) }} History</a>
+ <a href="#email">{{ ic('mail', 15) }} Email</a><a href="#backups">{{ ic('database', 15) }} Backups</a><a href="#danger">{{ ic('trash', 15) }} Wipe data</a><a href="#history">{{ ic('history', 15) }} History</a>
  <a href="{{ url_for('services') }}">{{ ic('power', 15) }} Services</a><a href="{{ url_for('users') }}">{{ ic('users', 15) }} Users</a>
 </nav>
 {% if hist %}<div class="card" style="padding:14px 18px"><div class="row" style="justify-content:space-between">
@@ -1908,10 +1924,42 @@ SETTINGS = r"""{% extends "layout.html" %}{% block main %}
  </tbody></table></div>{% endif %}
 </div>
 
+<div class="card danger" id="danger">
+ <div class="ht"><div class="ti">{{ ic('trash') }}</div><div><h3>Wipe all data</h3><p>Removes <b>every student record, the activity log and all alerts</b>. Users, passwords, settings, pictures and the backups folder are kept. Everything can be recovered for <b>30 minutes</b> with <b>Recover Data</b>; after that it is deleted for good.</p></div></div>
+ <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:12px">
+  <div style="flex:1;min-width:220px">{% if wipe %}<span class="badge warnb">Wipe waiting</span> Use <b>Recover Data</b> at the top of the page.
+   {% elif not has_wipe_pw %}<span class="badge off">No wipe password</span> Set a separate wipe password below first.
+   {% elif wipe_hold %}<span class="badge warnb">Locked</span> Locked until {{ wipe_hold }} because the wipe password was reset.
+   {% else %}<span class="badge okb">Ready</span> <span class="muted">Needs a second sign-in with the wipe password.</span>{% endif %}</div>
+  <button type="button" class="btn red" {{ 'disabled' if wipe or not has_wipe_pw or wipe_hold }} onclick="document.getElementById('wipedlg').classList.add('open');setTimeout(function(){document.getElementById('wpw').focus()},60)">{{ ic('trash', 16) }} Wipe All Data…</button>
+ </div>
+ <details style="margin-top:14px"{{ ' open' if not has_wipe_pw }}><summary><b>{{ 'Change the wipe password' if has_wipe_pw else 'Set the wipe password' }}</b> <span class="muted small">— a second password, different from the Master login password</span></summary>
+ <form method="post" action="{{ url_for('wipe_password') }}" autocomplete="off" style="margin-top:10px"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="form">
+   <label>Your Master login password<input type="password" name="master_password" required autocomplete="current-password"></label>
+   {% if has_wipe_pw %}<label>Current wipe password<input type="password" name="old" id="oldwp" autocomplete="off"></label>{% endif %}
+   <label>New wipe password (8+ characters)<input type="password" name="new" minlength="8" required autocomplete="new-password"></label>
+   <label>New wipe password again<input type="password" name="new2" minlength="8" required autocomplete="new-password"></label>
+  </div>
+  {% if has_wipe_pw %}<label class="check" style="margin:10px 0"><input type="checkbox" name="forgot" value="1" onchange="document.getElementById('oldwp').disabled=this.checked"> I forgot the wipe password (Wipe All Data is then locked for 24 hours)</label>{% endif %}
+  <button class="btn" style="margin-top:10px">{{ ic('lock', 16) }} Save wipe password</button>
+ </form></details>
+</div>
+<div class="dlg" id="wipedlg" onclick="if(event.target===this)this.classList.remove('open')"><div class="dlg-body" role="dialog" aria-label="Second sign-in to wipe all data">
+ <form method="post" action="{{ url_for('wipe_all_data') }}" autocomplete="off"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="ht"><div class="ti red">{{ ic('lock') }}</div><div><h3>Sign in again to wipe</h3><p>Enter the separate <b>wipe password</b>, not your normal Master password.</p></div></div>
+  <div class="form" style="grid-template-columns:1fr">
+   <label>Username<input name="username" value="{{ me.username }}" readonly></label>
+   <label>Wipe password<input type="password" name="wipe_password" id="wpw" required autocomplete="off"></label>
+  </div>
+  <label class="check" style="margin:14px 0"><input type="checkbox" name="understand" value="1" required> I understand that all {{ '{:,}'.format(student_count) }} student records, the activity log and alerts will be removed. They can be recovered for 30 minutes only.</label>
+  <div class="row" style="justify-content:flex-end;gap:8px"><button type="button" class="btn ghost" onclick="document.getElementById('wipedlg').classList.remove('open')">Cancel</button><button class="btn red">{{ ic('trash', 16) }} Wipe All Data</button></div>
+ </form></div></div>
+
 <div class="card" id="history">
  <div class="ht"><div class="ti">{{ ic('history') }}</div><div><h3>Settings history</h3><p>Every settings change is remembered. Go back to how things were before any change — going back is remembered too, so it can be undone as well.</p></div></div>
  {% if hist %}<div class="scroll" style="max-height:420px"><table><thead><tr><th>When</th><th>Who</th><th>Change</th><th></th></tr></thead><tbody>
- {% for h in hist %}<tr><td class="mono small">{{ h.ts }}</td><td>{{ h.username }}</td><td style="white-space:normal;min-width:260px">{{ h.what }}<div class="muted small">Changed: {{ h.keys }}</div></td>
+ {% for h in hist %}<tr><td class="mono small">{{ h.ts }}</td><td>{{ h.username }}</td><td style="white-space:normal;min-width:260px">{{ h.what }}<div class="muted small">Changed: {{ h['keys'] }}</div></td>
   <td><form method="post" action="{{ url_for('settings_revert', hid=h.id) }}" onsubmit="return confirm('Put the settings back to how they were before this change?{{ ' (Later changes are undone too.)' if not loop.first }}')"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm ghost">{{ ic('undo', 14) }} {{ 'Undo' if loop.first else 'Go back to before this' }}</button></form></td></tr>{% endfor %}
  </tbody></table></div>{% else %}<p class="muted" style="margin:0">No settings changes yet — from now on every change can be undone here.</p>{% endif %}
 </div>
@@ -2118,6 +2166,9 @@ STOPPED = r"""{% extends "base.html" %}{% block body %}
  <p class="muted">All services are off for everyone. To start them again, double-click <b>SMC GR Finder</b> on this Mac's Desktop.</p>
 </div></div>{% endblock %}"""
 
+WIPE_JS = "<script>(function(){var tot=1800;document.querySelectorAll('[data-wipe-left]').forEach(function(el){\n if(el.dataset.on)return;el.dataset.on=1;var end=Date.now()+(+el.dataset.wipeLeft)*1000,bar=document.getElementById('wbm');\n function t(){var s=Math.max(0,Math.round((end-Date.now())/1000));el.textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');\n  if(bar)bar.style.width=Math.min(100,s/tot*100)+'%';if(s<=0){clearInterval(iv);setTimeout(function(){location.reload()},2000)}}\n var iv=setInterval(t,1000);t()})})()</script>"
+WIPE_BAR = '{% if wipe %}<div class="card wipe-bar" role="status" aria-live="polite">\n <div class="ti">{{ ic(\'trash\') }}</div>\n <div class="wb-txt"><b>All data was wiped at {{ wipe.at_txt }}</b> by {{ wipe.by }}: {{ \'{:,}\'.format(wipe.students) }} students, {{ \'{:,}\'.format(wipe.logs) }} log entries and {{ \'{:,}\'.format(wipe.alerts) }} alerts.\n  <div class="muted small">{% if me and me.role == \'master\' %}<b>Recover Data</b> puts everything back exactly as it was. It is available until {{ wipe.until_txt }}; after that the data is deleted for good.{% else %}Only the Master can recover it, until {{ wipe.until_txt }}.{% endif %}</div></div>\n <div class="wb-time"><b data-wipe-left="{{ wipe.left }}">--:--</b><small>left to recover</small></div>\n {% if me and me.role == \'master\' %}<form method="post" action="{{ url_for(\'wipe_recover_data\') }}" onsubmit="return confirm(\'Recover all wiped data?\\n\\nEverything goes back exactly as it was at {{ wipe.at_txt }}. Anything added after the wipe will be replaced.\')"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">{{ ic(\'undo\', 16) }} Recover Data</button></form>{% endif %}\n <div class="wb-meter"><i id="wbm"></i></div>\n</div>{% include \'wipe_js.html\' %}{% endif %}'
+
 TEMPLATES = {
     "alert_card.html": ALERT_CARD,
     "notifications.html": NOTIFICATIONS,
@@ -2126,6 +2177,8 @@ TEMPLATES = {
     "base.html": BASE,
     "logo.html": LOGO,
     "layout.html": LAYOUT,
+    "wipe_bar.html": WIPE_BAR,
+    "wipe_js.html": WIPE_JS,
     "login.html": LOGIN,
     "login_art.html": LOGIN_ART,
     "art_school.html": LOGIN_ART,

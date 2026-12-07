@@ -19,3 +19,6 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+
+# --- Temporary copy kept during the 30-minute Recover Data window ---
+.wipe_holding.db*

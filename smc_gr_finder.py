@@ -237,6 +237,7 @@ ALERT_KINDS = [
     ("data_merge", "🤖 AI spelling clean-up applied", "admin", "info"),
     ("restore", "A backup was restored", "admin", "warning"),
     ("usb_backup", "USB backup done / failed / overdue, or an unknown drive was plugged in", "master", "info"),
+    ("data_wipe", "All data wiped, recovered or deleted for good; wrong wipe passwords", "all", "critical"),
 ]
 AUDIENCES = [("off", "Off"), ("master", "Master only"), ("admin", "Master + Administrative"), ("all", "Everyone")]
 COLOR_PRESETS = [  # (colour, name) — all dark enough for white text on buttons
@@ -742,7 +743,7 @@ class Database:
     def settings(self):
         s = dict(DEFAULT_SETTINGS)
         s.update({r["key"]: r["value"] for r in self.conn.execute("SELECT key, value FROM settings")
-                  if r["key"] not in ("secret", "smtp_password", "usb_password")})
+                  if r["key"] not in ("secret", "smtp_password", "usb_password", "wipe_pw")})
         return s
 
     def secret_setting(self, key):
@@ -1550,6 +1551,8 @@ def device_name(ua):
 def load_settings_and_check_ip():
     STATS["requests"] += 1
     g.S = db.settings()
+    if g.S.get("wipe_state"):
+        wipe_check()
     if not ip_allowed(request.remote_addr, parse_ip_rules(g.S["ip_allow"])[0]):
         ip = request.remote_addr
         if time.time() - BLOCK_LOGGED.get(ip, 0) > 600:
@@ -1588,7 +1591,8 @@ def inject():
                 standards=STANDARDS, required=REQUIRED, date_fields=DATE_FIELDS,
                 csrf=session["csrf"], me=me, roles=ROLES, role_help=ROLE_HELP, navs=navs, now=now,
                 today_txt=f"{now:%A} {now.day} {now:%B} · {now:%H:%M}", about=ABOUT,
-                unread=db.unread_count(me["username"], LEVEL[me["role"]]) if me else 0, can=can)
+                unread=db.unread_count(me["username"], LEVEL[me["role"]]) if me else 0, can=can,
+                wipe=wipe_view() if S.get("wipe_state") else None)
 
 
 def logs_allowed(fn):
@@ -1685,6 +1689,7 @@ ALERT_LOOK = {  # kind -> (icon, short label)
     "access_probe": ("shield", "Blocked pages"), "blocked_device": ("shield", "Blocked device"),
     "user_changes": ("users", "Users"), "data_merge": ("sparkles", "Spelling clean-up"),
     "restore": ("history", "Backup restored"), "test": ("bell", "Test"), "usb_backup": ("usb", "USB backup"),
+    "data_wipe": ("trash", "Data wipe"),
 }
 SEV_LABEL = {"critical": "Urgent", "warning": "Warning", "info": "Info"}
 LEADING_SYMBOLS = re.compile(r"^[^\w\s(\"'“]+\s*")
@@ -2968,6 +2973,7 @@ def settings():
                            densities=DENSITIES, nav_styles=NAV_STYLES, swatches=ui.md3_swatches(g.S["color"]),
                            alert_cfg=alert_config(), audiences=AUDIENCES, has_smtp_pw=bool(db.smtp_password()),
                            default_url=app_base_url(), email_levels=EMAIL_LEVELS,
+                           has_wipe_pw=bool(db.secret_setting("wipe_pw")), wipe_hold=wipe_hold_text(), student_count=db.count(),
                            email_users=[u for u in db.users() if u["email"] and u["active"]
                                         and (u["email_level"] or "warning") != "off"])
 
@@ -3374,7 +3380,7 @@ def inspect_backup(path):
 
 def restore_from(path, scope):
     """Replace students (and, for scope 'all', users + settings) with the backup's. Logs & alerts are kept."""
-    keep = ("secret", "port", "lan_access", "ip_allow")           # never lock anyone out / change the address
+    keep = ("secret", "port", "lan_access", "ip_allow", "wipe_pw", "wipe_state", "wipe_hold_until")           # never lock anyone out / change the address
     with db.lock:
         c = db.conn
         c.commit()
@@ -3405,6 +3411,295 @@ def restore_from(path, scope):
         finally:
             c.execute("DETACH DATABASE bk")
         db.version += 1
+
+
+# ================================================================ wipe all data (with 30-minute recovery)
+WIPE_WINDOW = 30 * 60                                     # seconds the Recover Data button stays available
+WIPE_TABLES = ("students", "activity", "notifications", "notif_reads")
+WIPE_FILE = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), ".wipe_holding.db")
+WIPE_FAILS = {}                                           # username -> times of wrong wipe passwords
+WIPE_LOCK = threading.Lock()
+
+
+def wipe_state():
+    try:
+        st = json.loads(db.secret_setting("wipe_state") or "{}")
+    except ValueError:
+        st = {}
+    return st if st.get("expires") else {}
+
+
+def wipe_view():
+    st = wipe_state()
+    left = int(st["expires"] - time.time()) if st else 0
+    if left <= 0:
+        return None
+    at, until = _dt.datetime.fromtimestamp(st["at"]), _dt.datetime.fromtimestamp(st["expires"])
+    counts = st.get("counts", {})
+    return dict(left=left, by=st.get("by", ""), at_txt=f"{at:%H:%M}", until_txt=f"{until:%H:%M}",
+                students=counts.get("students", 0), logs=counts.get("activity", 0),
+                alerts=counts.get("notifications", 0))
+
+
+def wipe_hold_text():
+    """After a forgotten wipe password is reset, wiping stays locked for 24 hours."""
+    try:
+        until = float(db.secret_setting("wipe_hold_until") or 0)
+    except ValueError:
+        until = 0
+    return _dt.datetime.fromtimestamp(until).strftime("%d %b %Y, %H:%M") if until > time.time() else ""
+
+
+def _shred(path):
+    """Overwrite a file with zeros, then delete it."""
+    for p in (path, path + "-journal", path + "-wal", path + "-shm"):
+        if os.path.exists(p):
+            try:
+                n = os.path.getsize(p)
+                with open(p, "r+b") as fh:
+                    fh.write(b"\0" * n)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+            except OSError:
+                pass
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+
+def wipe_password_ok(password):
+    raw = db.secret_setting("wipe_pw")
+    if not raw or ":" not in raw or not password:
+        return False
+    salt, h = raw.split(":", 1)
+    return secrets.compare_digest(hash_password(password, salt)[1], h)
+
+
+def is_master_password(password):
+    return any(u["role"] == "master" and secrets.compare_digest(hash_password(password, u["salt"])[1], u["pwhash"])
+               for u in db.users())
+
+
+def wipe_all(username):
+    """Move all student records, logs and alerts into a temporary holding copy, then clear them."""
+    with WIPE_LOCK, db.lock:
+        if wipe_state():
+            raise Bad("A wipe is already waiting — recover it or wait until it is final.")
+        c = db.conn
+        c.commit()
+        counts = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in WIPE_TABLES}
+        _shred(WIPE_FILE)
+        tmp = WIPE_FILE + ".tmp"
+        _shred(tmp)
+        dest = sqlite3.connect(tmp)
+        c.backup(dest)
+        dest.close()
+        check = sqlite3.connect(tmp)
+        try:
+            ok = check.execute("PRAGMA integrity_check").fetchone()[0] == "ok" and all(
+                check.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] == n for t, n in counts.items())
+        finally:
+            check.close()
+        if not ok:
+            _shred(tmp)
+            raise Bad("The temporary copy could not be checked, so nothing was wiped.")
+        os.replace(tmp, WIPE_FILE)
+        now = time.time()
+        st = {"at": now, "expires": now + WIPE_WINDOW, "by": username, "counts": counts}
+        try:
+            for t in WIPE_TABLES:
+                c.execute(f"DELETE FROM {t}")
+            c.execute("INSERT OR REPLACE INTO settings VALUES ('wipe_state', ?)", (json.dumps(st),))
+            c.commit()
+        except Exception:
+            c.rollback()
+            _shred(WIPE_FILE)
+            raise
+        db.version += 1
+    return counts
+
+
+def wipe_recover():
+    """Put every wiped table back exactly as it was at the moment of the wipe."""
+    with WIPE_LOCK, db.lock:
+        st = wipe_state()
+        if not st or time.time() > st["expires"]:
+            raise Bad("The 30-minute recovery time has ended — the wiped data was deleted for good.")
+        if not os.path.exists(WIPE_FILE):
+            raise Bad("The temporary copy of the wiped data is missing, so it can't be recovered.")
+        c = db.conn
+        c.commit()
+        c.execute("ATTACH DATABASE ? AS wh", (WIPE_FILE,))
+        try:
+            for t in WIPE_TABLES:
+                mine = [r[1] for r in c.execute(f"PRAGMA main.table_info({t})")]
+                theirs = {r[1] for r in c.execute(f"PRAGMA wh.table_info({t})")}
+                cols = ",".join(f'"{k}"' for k in mine if k in theirs)
+                c.execute(f"DELETE FROM main.{t}")
+                c.execute(f"INSERT INTO main.{t} ({cols}) SELECT {cols} FROM wh.{t}")
+            marks = ",".join("?" * len(WIPE_TABLES))
+            seqs = c.execute(f"SELECT name, seq FROM wh.sqlite_sequence WHERE name IN ({marks})", WIPE_TABLES).fetchall()
+            c.execute(f"DELETE FROM main.sqlite_sequence WHERE name IN ({marks})", WIPE_TABLES)
+            c.executemany("INSERT INTO main.sqlite_sequence (name, seq) VALUES (?, ?)", [tuple(r) for r in seqs])
+            c.execute("DELETE FROM settings WHERE key='wipe_state'")
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+        finally:
+            c.execute("DETACH DATABASE wh")
+        db.version += 1
+    _shred(WIPE_FILE)
+    return st
+
+
+def wipe_finalize():
+    """The 30 minutes are over: destroy the holding copy and squeeze the deleted rows out of the database file."""
+    with WIPE_LOCK:
+        st = wipe_state()
+        with db.lock:
+            db.conn.execute("DELETE FROM settings WHERE key='wipe_state'")
+            db.conn.commit()
+        _shred(WIPE_FILE)
+        try:
+            with db.lock:
+                db.conn.execute("VACUUM")
+                db.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error as ex:
+            print("VACUUM after wipe:", ex)
+    if st:
+        when = _dt.datetime.fromtimestamp(st["at"]).strftime("%d/%m/%Y %H:%M")
+        record_event("system", "", "127.0.0.1", "Wipe made final",
+                     f"Data wiped by {st.get('by', '?')} at {when} was deleted for good (30 minutes passed)")
+        notify("data_wipe", "Wiped data deleted for good",
+               f"The 30-minute recovery time for the wipe at {when} has ended. The data can no longer be recovered.",
+               severity="warning", dkey=f"wipe-final-{int(st['at'])}")
+
+
+def wipe_check():
+    """Called on requests and by the watcher: finish a wipe whose 30 minutes are over."""
+    st = wipe_state()
+    if st and time.time() >= st["expires"]:
+        wipe_finalize()
+    elif not st and os.path.exists(WIPE_FILE):
+        _shred(WIPE_FILE)                     # leftover copy with no wipe waiting
+
+
+def wipe_watch_loop():
+    while True:
+        try:
+            wipe_check()
+        except Exception as ex:               # never stop watching
+            print("Wipe watcher:", ex)
+        time.sleep(10)
+
+
+@app.route("/settings/wipe-password", methods=["POST"])
+@need("master")
+def wipe_password():
+    f = request.form
+    me = g.user
+    has = bool(db.secret_setting("wipe_pw"))
+    forgot = has and f.get("forgot") == "1"
+    new, new2 = f.get("new", ""), f.get("new2", "")
+    err = None
+    if not db.check_login(me["username"], f.get("master_password", "")):
+        err = "Your normal Master password is not correct."
+    elif has and not forgot and not wipe_password_ok(f.get("old", "")):
+        err = "The current wipe password is not correct. If you forgot it, tick “I forgot the wipe password”."
+    elif len(new) < 8:
+        err = "The wipe password must be at least 8 characters."
+    elif new != new2:
+        err = "The two new wipe passwords are not the same."
+    elif is_master_password(new):
+        err = "The wipe password must be different from the Master login password."
+    if err:
+        audit("Wipe password not changed", err)
+        flash(err, "error")
+        return redirect(url_for("settings") + "#danger")
+    salt, h = hash_password(new)
+    vals = {"wipe_pw": f"{salt}:{h}"}
+    if forgot:
+        vals["wipe_hold_until"] = str(time.time() + 24 * 3600)
+    db.save_settings(vals)
+    what = "reset (forgotten)" if forgot else ("changed" if has else "set")
+    audit("Wipe password " + what.split()[0], "Wipe password " + what)
+    if forgot:
+        notify("data_wipe", "Wipe password was reset",
+               f"{me['username']} reset the forgotten wipe password. Wiping is locked for 24 hours.", link=url_for("settings") + "#danger")
+        flash("Wipe password reset. For safety, Wipe All Data is locked for the next 24 hours.")
+    else:
+        flash("Wipe password " + ("changed." if has else "saved. Keep it somewhere safe — it is different from your login password."))
+    return redirect(url_for("settings") + "#danger")
+
+
+@app.route("/data/wipe", methods=["POST"])
+@need("master")
+def wipe_all_data():
+    me = g.user
+    back = redirect(url_for("settings") + "#danger")
+    if not db.secret_setting("wipe_pw"):
+        flash("Set a separate wipe password first.", "error")
+        return back
+    if wipe_hold_text():
+        flash(f"Wipe All Data is locked until {wipe_hold_text()} because the wipe password was reset.", "error")
+        return back
+    if wipe_view():
+        flash("A wipe is already waiting — use Recover Data or wait until it is final.", "error")
+        return back
+    now = time.time()
+    fails = [t for t in WIPE_FAILS.get(me["username"], []) if now - t < 900]
+    if len(fails) >= 5:
+        flash("Too many wrong wipe passwords. Try again in 15 minutes.", "error")
+        return back
+    if request.form.get("username", "") != me["username"] or not wipe_password_ok(request.form.get("wipe_password", "")):
+        fails.append(now)
+        WIPE_FAILS[me["username"]] = fails
+        audit("Wipe password wrong", f"Second sign-in for Wipe All Data failed ({len(fails)} of 5)")
+        if len(fails) >= 3:
+            notify("data_wipe", "Wrong wipe passwords",
+                   f"{len(fails)} wrong wipe passwords for {me['username']} in 15 minutes.", severity="critical",
+                   link=url_for("logs"), dkey=f"wipe-fail-{me['username']}-{int(now // 900)}")
+        flash("Second sign-in failed: the wipe password is not correct. Nothing was wiped.", "error")
+        return back
+    if request.form.get("understand") != "1":
+        flash("Tick the box to confirm you understand what will be removed.", "error")
+        return back
+    WIPE_FAILS.pop(me["username"], None)
+    try:
+        counts = wipe_all(me["username"])
+    except Bad as ex:
+        flash(str(ex), "error")
+        return back
+    audit("All data wiped", f"{counts['students']} students, {counts['activity']} log entries and "
+                            f"{counts['notifications']} alerts removed. Recoverable for 30 minutes.", meta=counts)
+    notify("data_wipe", "All data wiped",
+           f"{me['username']} wiped {counts['students']} student records, the activity log and alerts. "
+           "The Master can recover everything within 30 minutes.", severity="critical", link=url_for("dashboard"))
+    flash(f"All data wiped: {counts['students']:,} students, {counts['activity']:,} log entries and "
+          f"{counts['notifications']:,} alerts. Press Recover Data within 30 minutes to put everything back.")
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/data/recover", methods=["POST"])
+@need("master")
+def wipe_recover_data():
+    try:
+        st = wipe_recover()
+    except Bad as ex:
+        flash(str(ex), "error")
+        return redirect(url_for("dashboard"))
+    c = st.get("counts", {})
+    when = _dt.datetime.fromtimestamp(st["at"]).strftime("%H:%M")
+    audit("Wiped data recovered", f"Everything wiped at {when} by {st.get('by', '?')} was put back: "
+                                  f"{c.get('students', 0)} students, {c.get('activity', 0)} log entries, "
+                                  f"{c.get('notifications', 0)} alerts", meta=c)
+    notify("data_wipe", "Wiped data recovered",
+           f"{g.user['username']} recovered all data wiped at {when} ({c.get('students', 0)} students).",
+           severity="warning", link=url_for("dashboard"))
+    flash(f"Recovered: all {c.get('students', 0):,} students, logs and alerts are back exactly as they were.")
+    return redirect(url_for("dashboard"))
 
 
 def backup_path(name):
@@ -4659,6 +4954,7 @@ if __name__ == "__main__":
     write_state_file()                       # tells the Desktop button which port to use
     threading.Thread(target=usb_watch_loop, daemon=True).start()   # automatic USB / external drive backups
     threading.Thread(target=health_scan, daemon=True).start()      # warm up the data-health numbers for the dashboard
+    threading.Thread(target=wipe_watch_loop, daemon=True).start()  # finishes a wipe after its 30 minutes
     if S.get("keep_awake") == "1":
         keep_awake(True)
     app.run(host="127.0.0.1" if local_only else "0.0.0.0", port=port, debug=False, threaded=True)
