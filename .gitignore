@@ -9,9 +9,6 @@ logs/
 data/
 *.log
 
-# --- Business documents (pricing, quotations, manuals) ---
-Product Documents/
-
 # --- System / Python ---
 .DS_Store
 ._*

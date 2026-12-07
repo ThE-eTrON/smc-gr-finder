@@ -29,6 +29,7 @@ A Flask + SQLite app for a school's General Register. It finds any student's GR 
 | `Start SMC GR Finder.command` | Mac starter (auto-restarts the app) |
 | `Start SMC GR Finder (Windows).bat` | Windows starter |
 | `Setup Guides/` | Setup guides for Windows, Mac and Linux |
+| `Product Documents/` | Product manual, specification, why GR-Finder, sales deck, costing workbook, SMC School quotation |
 
 ## Run
 
@@ -41,7 +42,7 @@ Then open http://127.0.0.1:5050. See `Setup Guides/` for full instructions.
 
 ## Not in this repository
 
-Student data is never committed. These stay only on the school computer: the database (`smc_gr_data.db`), `backups/`, `logs/` and `data/` (the original register). Product documents are kept out too.
+Student data is never committed. These stay only on the school computer: the database (`smc_gr_data.db`), `backups/`, `logs/` and `data/` (the original register).
 
 ## Licence & legal
 
