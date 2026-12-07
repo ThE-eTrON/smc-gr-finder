@@ -1926,6 +1926,26 @@ SETTINGS = r"""{% extends "layout.html" %}{% block main %}
 
 <div class="card danger" id="danger">
  <div class="ht"><div class="ti">{{ ic('trash') }}</div><div><h3>Wipe all data</h3><p>Removes <b>every student record, the activity log and all alerts</b>. Users, passwords, settings, pictures and the backups folder are kept. Everything can be recovered for <b>30 minutes</b> with <b>Recover Data</b>; after that it is deleted for good.</p></div></div>
+ {% if has_wipe_pw and not wipe_open %}
+ <div class="wipe-lock">
+  <div class="row" style="gap:10px;margin-bottom:12px"><span class="badge off">{{ ic('lock', 13) }} Locked</span><span class="muted">Enter the wipe password to open this section.</span></div>
+  <form method="post" action="{{ url_for('wipe_open') }}" class="row" autocomplete="off" style="gap:10px;flex-wrap:wrap"><input type="hidden" name="csrf" value="{{ csrf }}">
+   <input type="password" name="password" required placeholder="Wipe password" autocomplete="off" aria-label="Wipe password" style="flex:1;min-width:220px;max-width:340px">
+   <button class="btn">{{ ic('lock', 16) }} Open</button></form>
+  <details style="margin-top:14px"><summary class="muted small">Forgot the wipe password?</summary>
+  <form method="post" action="{{ url_for('wipe_password') }}" autocomplete="off" style="margin-top:10px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="forgot" value="1">
+   <p class="muted small" style="margin:0 0 8px">Set a new one with your Master login password. For safety, Wipe All Data is then locked for 24 hours.</p>
+   <div class="form">
+    <label>Your Master login password<input type="password" name="master_password" required autocomplete="current-password"></label>
+    <label>New wipe password (8+ characters)<input type="password" name="new" minlength="8" required autocomplete="new-password"></label>
+    <label>New wipe password again<input type="password" name="new2" minlength="8" required autocomplete="new-password"></label>
+   </div>
+   <button class="btn ghost" style="margin-top:10px">{{ ic('key', 16) }} Reset wipe password</button>
+  </form></details>
+ </div>
+ {% else %}
+ {% if has_wipe_pw %}<div class="row" style="justify-content:space-between;gap:10px;margin:-4px 0 14px;flex-wrap:wrap"><span class="badge okb">{{ ic('lock', 13) }} Open for {{ wipe_open_min }} min</span>
+  <form method="post" action="{{ url_for('wipe_lock') }}" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm ghost">{{ ic('lock', 14) }} Lock now</button></form></div>{% endif %}
  <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:12px">
   <div style="flex:1;min-width:220px">{% if wipe %}<span class="badge warnb">Wipe waiting</span> Use <b>Recover Data</b> at the top of the page.
    {% elif not has_wipe_pw %}<span class="badge off">No wipe password</span> Set a separate wipe password below first.
@@ -1944,6 +1964,7 @@ SETTINGS = r"""{% extends "layout.html" %}{% block main %}
   {% if has_wipe_pw %}<label class="check" style="margin:10px 0"><input type="checkbox" name="forgot" value="1" onchange="document.getElementById('oldwp').disabled=this.checked"> I forgot the wipe password (Wipe All Data is then locked for 24 hours)</label>{% endif %}
   <button class="btn" style="margin-top:10px">{{ ic('lock', 16) }} Save wipe password</button>
  </form></details>
+ {% endif %}
 </div>
 <div class="dlg" id="wipedlg" onclick="if(event.target===this)this.classList.remove('open')"><div class="dlg-body" role="dialog" aria-label="Second sign-in to wipe all data">
  <form method="post" action="{{ url_for('wipe_all_data') }}" autocomplete="off"><input type="hidden" name="csrf" value="{{ csrf }}">

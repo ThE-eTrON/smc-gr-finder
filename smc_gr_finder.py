@@ -2974,6 +2974,7 @@ def settings():
                            alert_cfg=alert_config(), audiences=AUDIENCES, has_smtp_pw=bool(db.smtp_password()),
                            default_url=app_base_url(), email_levels=EMAIL_LEVELS,
                            has_wipe_pw=bool(db.secret_setting("wipe_pw")), wipe_hold=wipe_hold_text(), student_count=db.count(),
+                           wipe_open=wipe_unlocked(), wipe_open_min=wipe_open_minutes(),
                            email_users=[u for u in db.users() if u["email"] and u["active"]
                                         and (u["email_level"] or "warning") != "off"])
 
@@ -3476,6 +3477,39 @@ def wipe_password_ok(password):
     return secrets.compare_digest(hash_password(password, salt)[1], h)
 
 
+WIPE_OPEN_SECS = 10 * 60                                  # how long the Wipe data section stays open
+
+
+def wipe_unlocked():
+    """The Wipe data section opens only after the wipe password is entered (for 10 minutes, this browser only)."""
+    if not db.secret_setting("wipe_pw"):
+        return True                           # nothing to protect yet: first set-up of the wipe password
+    return (session.get("wipe_open_user") == g.user["username"]
+            and session.get("wipe_open_until", 0) > time.time())
+
+
+def wipe_open_minutes():
+    return max(1, round((session.get("wipe_open_until", 0) - time.time()) / 60)) if wipe_unlocked() else 0
+
+
+def wipe_too_many(username):
+    now = time.time()
+    fails = [t for t in WIPE_FAILS.get(username, []) if now - t < 900]
+    WIPE_FAILS[username] = fails
+    return len(fails) >= 5
+
+
+def wipe_failed(username, what):
+    now = time.time()
+    fails = WIPE_FAILS.setdefault(username, [])
+    fails.append(now)
+    n = len([t for t in fails if now - t < 900])
+    audit("Wipe password wrong", f"{what} ({n} of 5)")
+    if n >= 3:
+        notify("data_wipe", "Wrong wipe passwords", f"{n} wrong wipe passwords for {username} in 15 minutes.",
+               severity="critical", link=url_for("logs"), dkey=f"wipe-fail-{username}-{int(now // 900)}")
+
+
 def is_master_password(password):
     return any(u["role"] == "master" and secrets.compare_digest(hash_password(password, u["salt"])[1], u["pwhash"])
                for u in db.users())
@@ -3604,6 +3638,9 @@ def wipe_password():
     forgot = has and f.get("forgot") == "1"
     new, new2 = f.get("new", ""), f.get("new2", "")
     err = None
+    if has and not forgot and not wipe_unlocked():
+        flash("Open the Wipe data section with the wipe password first.", "error")
+        return redirect(url_for("settings") + "#danger")
     if not db.check_login(me["username"], f.get("master_password", "")):
         err = "Your normal Master password is not correct."
     elif has and not forgot and not wipe_password_ok(f.get("old", "")):
@@ -3634,6 +3671,32 @@ def wipe_password():
     return redirect(url_for("settings") + "#danger")
 
 
+@app.route("/settings/wipe-open", methods=["POST"])
+@need("master")
+def wipe_open():
+    me = g.user
+    if wipe_too_many(me["username"]):
+        flash("Too many wrong wipe passwords. Try again in 15 minutes.", "error")
+    elif wipe_password_ok(request.form.get("password", "")):
+        WIPE_FAILS.pop(me["username"], None)
+        session["wipe_open_user"] = me["username"]
+        session["wipe_open_until"] = time.time() + WIPE_OPEN_SECS
+        audit("Wipe data opened", "Wipe data section unlocked for 10 minutes")
+    else:
+        wipe_failed(me["username"], "Wrong password to open Wipe data")
+        flash("Wrong wipe password. The Wipe data section stays locked.", "error")
+    return redirect(url_for("settings") + "#danger")
+
+
+@app.route("/settings/wipe-lock", methods=["POST"])
+@need("master")
+def wipe_lock():
+    session.pop("wipe_open_user", None)
+    session.pop("wipe_open_until", None)
+    flash("Wipe data section locked.")
+    return redirect(url_for("settings") + "#danger")
+
+
 @app.route("/data/wipe", methods=["POST"])
 @need("master")
 def wipe_all_data():
@@ -3644,6 +3707,9 @@ def wipe_all_data():
         return back
     if wipe_hold_text():
         flash(f"Wipe All Data is locked until {wipe_hold_text()} because the wipe password was reset.", "error")
+        return back
+    if not wipe_unlocked():
+        flash("The Wipe data section is locked. Enter the wipe password to open it first.", "error")
         return back
     if wipe_view():
         flash("A wipe is already waiting — use Recover Data or wait until it is final.", "error")
