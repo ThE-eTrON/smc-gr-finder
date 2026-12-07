@@ -4,6 +4,18 @@ School Edition · v2026.12 · © 2026 Asterisk Technologies. All rights reserved
 
 A Flask + SQLite app for a school's General Register. It finds any student's GR record instantly, checks entries, has a built-in on-device AI, keeps logs and live monitoring, and makes automatic and USB backups. It runs on the school's own computer and the school Wi-Fi.
 
+## Features
+
+- **Instant GR search** with spelling correction and plain-language sentences
+- **Smart Import** of Excel / CSV registers in any layout, with checks before saving
+- **Built-in on-device AI**: unusual ages, out-of-range GR numbers, likely duplicates, unusual user activity
+- **Users and access levels** (Master, Administrative, Local) with lock-out after wrong passwords
+- **Activity logs, live monitor and alerts** (in the app and by email)
+- **Backups**: daily, before every import and restore, and automatic USB / external-drive copies
+- **Wipe All Data** (Master only): the section is locked behind a separate wipe password, and wiping needs a second sign-in with it; **Recover Data** puts everything back exactly as it was for 30 minutes, then the data is deleted for good
+- **Material Design 3** look with school colours, logo, login-page picture, dark mode and phone layout
+- **Legal**: EULA, Terms of Use, Privacy Policy and About / version info inside the app
+
 ## Files
 
 | File | What it is |
