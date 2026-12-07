@@ -12,6 +12,8 @@ A Flask + SQLite app for a school's General Register. It finds any student's GR 
 | `smc_ui.py` | Look and feel: Material Design 3 colour engine, CSS, page templates |
 | `smc_ai.py` | Built-in AI: anomaly checks, duplicates, spelling, activity watch, sentence search |
 | `smc_legal.py` | EULA, Terms, Privacy Policy, About / version info |
+| `legal/` | The legal documents as readable files (generated from `smc_legal.py`) |
+| `tools/export_legal.py` | Regenerates `legal/` from `smc_legal.py` |
 | `Start SMC GR Finder.command` | Mac starter (auto-restarts the app) |
 | `Start SMC GR Finder (Windows).bat` | Windows starter |
 | `Setup Guides/` | Setup guides for Windows, Mac and Linux |
@@ -29,6 +31,15 @@ Then open http://127.0.0.1:5050. See `Setup Guides/` for full instructions.
 
 Student data is never committed. These stay only on the school computer: the database (`smc_gr_data.db`), `backups/`, `logs/` and `data/` (the original register). Product documents are kept out too.
 
-## Licence
+## Licence & legal
 
-Proprietary. Use is subject to the End-User License Agreement in `smc_legal.py`.
+Proprietary software. © 2026 Asterisk Technologies. All rights reserved. See [LICENSE](LICENSE).
+
+| Document | |
+|---|---|
+| [End-User License Agreement](legal/EULA.md) | Rules for installing and using the software, liability limits and restrictions |
+| [Terms of Use](legal/TERMS-OF-USE.md) | Use of accounts, the app and its connected features |
+| [Privacy Policy](legal/PRIVACY-POLICY.md) | What data the software collects, uses and shares |
+| [Third-party notices](legal/THIRD-PARTY-NOTICES.md) | Open-source components and their licences |
+
+The wording lives in `smc_legal.py` (the app shows it under **About**). After changing it, run `python3 tools/export_legal.py` to refresh the files in `legal/`.
