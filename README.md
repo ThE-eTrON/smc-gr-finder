@@ -1,0 +1,34 @@
+# SMC GR-Number Finder
+
+School Edition · v2026.12 · © 2026 Asterisk Technologies. All rights reserved.
+
+A Flask + SQLite app for a school's General Register. It finds any student's GR record instantly, checks entries, has a built-in on-device AI, keeps logs and live monitoring, and makes automatic and USB backups. It runs on the school's own computer and the school Wi-Fi.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `smc_gr_finder.py` | Main app: routes, database, backups, USB backup, services |
+| `smc_ui.py` | Look and feel: Material Design 3 colour engine, CSS, page templates |
+| `smc_ai.py` | Built-in AI: anomaly checks, duplicates, spelling, activity watch, sentence search |
+| `smc_legal.py` | EULA, Terms, Privacy Policy, About / version info |
+| `Start SMC GR Finder.command` | Mac starter (auto-restarts the app) |
+| `Start SMC GR Finder (Windows).bat` | Windows starter |
+| `Setup Guides/` | Setup guides for Windows, Mac and Linux |
+
+## Run
+
+```bash
+pip install -r requirements.txt
+python3 smc_gr_finder.py
+```
+
+Then open http://127.0.0.1:5050. See `Setup Guides/` for full instructions.
+
+## Not in this repository
+
+Student data is never committed. These stay only on the school computer: the database (`smc_gr_data.db`), `backups/`, `logs/` and `data/` (the original register). Product documents are kept out too.
+
+## Licence
+
+Proprietary. Use is subject to the End-User License Agreement in `smc_legal.py`.

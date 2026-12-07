@@ -1,0 +1,21 @@
+# --- Student data & runtime files: never commit ---
+smc_gr_data.db
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+backups/
+logs/
+data/
+*.log
+
+# --- Business documents (pricing, quotations, manuals) ---
+Product Documents/
+
+# --- System / Python ---
+.DS_Store
+._*
+__pycache__/
+*.pyc
+.venv/
+venv/
